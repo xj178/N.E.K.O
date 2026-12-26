@@ -2713,6 +2713,70 @@ test('MMD restore fetches the target after an older request and refuses failed o
     assert.equal(await reload(),target);
 });
 
+test('MMD catalog defaults cannot replace saved motions after character reads fail', async t => {
+    const {createRequire} = require('node:module');
+    const {JSDOM} = createRequire(path.resolve(__dirname,'../../frontend/react-neko-chat/package.json'))('jsdom');
+    const dom = new JSDOM('<div id="mmd-idle-animation-multiselect"><div class="idle-animation-options"></div></div>'
+        + '<select><option value="old.vmd">Old</option><option value="_no_motion_">None</option></select>');
+    t.after(()=>dom.window.close());
+    const {document} = dom.window;
+    const {createModelManagerIdleAnimationPicker} = require('../../static/js/model_manager/idle-animation-picker.js');
+    const {ctx,target} = vrmReloadFixture();
+    const owner = {name:'B',uid:'uid-b'};
+    ctx.window._modelManagerLoadedOwner = owner;
+    const writes = [];
+    let failed = true;
+    target.mmd_idle_animations = ['pose.vmd'];
+    Object.assign(ctx,createModelManagerIdleAnimationPicker({document,window:ctx.window,normalizeBundledVrmAnimationUrl:v=>v}),{
+        document, characterRevision:1, characterName:'B', linkedTarget:null, linkedUid:null,
+        mmdAnimationSelect:document.querySelector('select'), playMmdAnimationBtn:null,
+        mmdIdleOwner:owner, mmdMotionSelection:null, isMmdAnimationPlaying:false,
+        updateMMDAnimationSelectButtonText(){}, startIdleRotation(){}, loadMmdSettingsFromServer:async()=>true,
+        getMmdSettingsUid:()=>owner.uid, savingModelType:'live3d', effectiveLive3dSubType:'mmd',
+        positionPath:'', captureSettingsSnapshot:()=>({live3d:'cat.pmx'}),
+        RequestHelper:{async fetchJson(url,opts){
+            if (url==='/api/model/mmd/animations') return {success:true,animations:['wait01.vmd','pose.vmd']};
+            if (url==='/api/characters') {
+                if (failed) throw new Error('unavailable');
+                return {猫娘:{B:target}};
+            }
+            assert.equal(opts.method,'PUT');
+            writes.push(JSON.parse(opts.body));
+            return {success:true};
+        }}
+    });
+    vm.runInContext(section('async function loadMmdIdleAnimationOptions()', 'setupMmdControlBindings();')
+        + section('function onIdleAnimationCheckboxChange(', 'async function loadIdleAnimationOptions()')
+        + 'if (mmdAnimationSelect) {' + section("mmdAnimationSelect.addEventListener('change'",'function updateMMDAnimationPlayButtonIcon()'),ctx);
+    const save = async () => {
+        await vm.runInContext('(async()=>{const modelData={mmd:"cat.pmx"};'
+            + section('if (mmdAnimationSelect) {', 'modelData.mmd_idle_animation = mmdIdleUrls;')
+            + 'modelData.mmd_idle_animation = mmdIdleUrls;'
+            + section('// An unavailable catalog is not', 'let lightingResult = null;') + '})()',ctx);
+        return writes.at(-1);
+    };
+    const restore = () => ctx.loadCharacterLighting({restore:true,isMmdSuperseded:()=>false});
+    const modelOnly = {mmd:'cat.pmx',expected_character_uid:'uid-b'};
+    assert.equal(await ctx.loadMmdIdleAnimationOptions(),true);
+    await ctx.restoreMmdIdleAnimation();
+    assert.equal(await restore(),false);
+    assert.equal(document.querySelector('input').checked,true);
+    assert.deepEqual(await save(),modelOnly);
+    document.querySelector('input').click();
+    assert.deepEqual(await save(),{...modelOnly,mmd_idle_animation:[]});
+    ctx.mmdAnimationSelect.value = '_no_motion_';
+    ctx.mmdAnimationSelect.dispatchEvent(new dom.window.Event('change'));
+    assert.deepEqual(await save(),{...modelOnly,mmd_idle_animation:[],mmd_animation:''});
+    await ctx.loadMmdIdleAnimationOptions();
+    assert.deepEqual(await save(),{...modelOnly,mmd_animation:''});
+    failed = false;
+    assert.equal(await restore(),target);
+    assert.deepEqual(await save(),{...modelOnly,mmd_idle_animation:['pose.vmd'],mmd_animation:''});
+    ctx.window._modelManagerLoadedOwner = {name:'B',uid:'replacement'};
+    ctx.getMmdSettingsUid = ()=>'replacement';
+    assert.deepEqual(await save(),{mmd:'cat.pmx',expected_character_uid:'replacement'});
+});
+
 test('ordinary MMD restore checks the physics flag returned by loadModel', () => {
     const warning = section('if (restoring && !linkedTarget && (!settings || !mmdSnapshot ||',
         'return !restoring || !linkedTarget || Boolean(settings);');

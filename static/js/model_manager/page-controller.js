@@ -1860,6 +1860,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     let linkedTarget = null;
     let linkedUid = null;
     let vrmLightingOwner = null;
+    let mmdIdleOwner = null;
+    let mmdMotionSelection = null;
     // A confirmed binding, a completed local transfer and a restored preview
     // are separate milestones. Retry only the stages that have not succeeded.
     let linkedSaveReceipt = null;
@@ -2159,9 +2161,20 @@ document.addEventListener('DOMContentLoaded', async () => {
             } else if (saveLighting && !linking && lightingOwner.uid) {
                 modelData.expected_character_uid = lightingOwner.uid;
             }
-            if (saveMmdSettings && !linking) {
-                const uid = getMmdSettingsUid(characterName);
-                if (uid) modelData.expected_character_uid = uid;
+            if (saveMmdSettings && !identityOnly) {
+                // Catalog defaults are not a character's saved idle selection.
+                // The VMD picker is preview-only until selected or uploaded.
+                const loaded = window._modelManagerLoadedOwner;
+                const uid = linking ? linkedUid : getMmdSettingsUid(characterName);
+                const owner = loaded?.name === characterName ? loaded : null;
+                const ready = owner && (linking ? owner.uid === uid : !uid || owner.uid === uid);
+                if (!ready || mmdIdleOwner?.name !== characterName || mmdIdleOwner.uid !== owner.uid) {
+                    delete modelData.mmd_idle_animation;
+                }
+                if (!ready || mmdMotionSelection?.owner !== owner || mmdMotionSelection.value !== mmdAnimationSelect?.value) {
+                    delete modelData.mmd_animation;
+                }
+                if (!linking && (uid || owner)) modelData.expected_character_uid = uid || owner.uid;
             }
             // 模型与光照分别提交。各自发送时记录对应控件，不用回执到达时的值覆盖。
             const submittedSettings = savingModelType === 'live3d' ? captureSettingsSnapshot() : null;
@@ -5497,6 +5510,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (mmdAnimationSelect) {
         mmdAnimationSelect.addEventListener('change', async (e) => {
             const animPath = e.target.value;
+            mmdMotionSelection = {owner:window._modelManagerLoadedOwner, value:animPath};
             updateMMDAnimationSelectButtonText();
 
             // 如果选择的是第一个选项（空值），完全重置播放状态
@@ -5726,6 +5740,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     /** checkbox 变更时触发：更新 header、标记未保存、启动/停止轮换 */
     function onIdleAnimationCheckboxChange(type) {
+        if (type === 'mmd') mmdIdleOwner = window._modelManagerLoadedOwner;
         const containerId = type === 'vrm' ? 'vrm-idle-animation-multiselect' : 'mmd-idle-animation-multiselect';
         const container = document.getElementById(containerId);
         if (container) updateIdleMultiselectHeader(container);
@@ -5893,6 +5908,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     async function loadMmdIdleAnimationOptions() {
         if (loadMmdIdleAnimationOptions._promise) return loadMmdIdleAnimationOptions._promise;
         loadMmdIdleAnimationOptions._promise = _doLoadMmdIdleAnimationOptions().then(ready => {
+            mmdIdleOwner = null;
             const field = document.getElementById('mmd-idle-animation-multiselect');
             if (field?.dataset) field.dataset.catalogFailed = String(!ready);
             return ready;
@@ -5981,12 +5997,14 @@ document.addEventListener('DOMContentLoaded', async () => {
      * 从角色配置恢复MMD待机动作选择并播放
      */
     async function restoreMmdIdleAnimation() {
+        const revision = characterRevision;
         try {
             const characterName = await getCharacterName();
             if (!characterName) return;
 
             const data = await RequestHelper.fetchJson('/api/characters');
             const charData = data['猫娘']?.[characterName];
+            if (revision !== characterRevision) return;
             let mmdIdleAnimation = charData?.mmd_idle_animations ?? charData?.mmd_idle_animation;
 
             if (mmdIdleAnimation == null) return;
@@ -5998,6 +6016,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             // 的 loadCharacterLighting 路径触发, 避免在模型未加载时启动 timer
             console.log('[MMD] restoreMmdIdleAnimation - mmdIdleAnimation:', mmdIdleAnimation);
             setSelectedIdleAnimations('mmd-idle-animation-multiselect', mmdIdleAnimation);
+            mmdIdleOwner = {name:characterName, uid:charData._reserved?.character_uid || charData.character_uid || null};
         } catch (error) {
             console.error('[MMD] 恢复待机动作失败:', error);
         }
@@ -6100,6 +6119,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     if (typeof mmdIdleAnims === 'string') mmdIdleAnims = mmdIdleAnims ? [mmdIdleAnims] : [];
                     if (Array.isArray(mmdIdleAnims)) {
                         setSelectedIdleAnimations('mmd-idle-animation-multiselect', mmdIdleAnims);
+                        mmdIdleOwner = {name:characterName, uid:charData._reserved?.character_uid || charData.character_uid || null};
                         if (mmdIdleAnims.length > 0) {
                             startIdleRotation('mmd', mmdIdleAnims);
                         } else {
@@ -7953,6 +7973,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 return;
             }
 
+            const uploadOwner = window._modelManagerLoadedOwner;
             isMmdAnimationUploading = true;
             if (uploadMmdAnimationBtn) uploadMmdAnimationBtn.disabled = true;
             showStatus(t('live2d.mmdAnimation.uploading', '正在上传VMD动画...'), 0);
@@ -7979,6 +8000,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                         
                         if (newOption) {
                             mmdAnimationSelect.value = newOption.value;
+                            mmdMotionSelection = {owner:uploadOwner, value:newOption.value};
                             // Selecting without a change event keeps the upload from auto-playing,
                             // so enable the play button here; it plays the selected value. Without
                             // a loaded model, playback cannot work; loading the model enables it.
