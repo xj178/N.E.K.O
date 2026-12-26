@@ -2772,6 +2772,65 @@ function mmdMotionFixture(t) {
     return {dom,document,ctx,save,restore,modelOnly,target,writes,recover(){failed=false;}};
 }
 
+function startUnnamedMmdPage(ctx, pageConfig) {
+    delete ctx.window._modelManagerLoadedOwner;
+    ctx.window._modelManagerCharacterName = '';
+    ctx.window.location = {search:''};
+    ctx.userModelSelectionGeneration = 0;
+    ctx.URLSearchParams = URLSearchParams;
+    const request = ctx.RequestHelper.fetchJson;
+    ctx.RequestHelper.fetchJson = (url, opts) => url === '/api/config/page_config'
+        ? pageConfig() : request(url, opts);
+    vm.runInContext(section('async function getCharacterName()', '// 动态设置参数编辑器链接')
+        + section('async function loadCurrentCharacterModel(', '// 所有事件监听器已注册'), ctx);
+    return ctx.loadCurrentCharacterModel();
+}
+
+for (const uid of ['uid-b', null]) {
+    test('manual MMD save keeps the page_config name after a failed roster read, uid=' + uid, async t => {
+        const {dom,ctx,save,target,recover} = mmdMotionFixture(t);
+        Object.assign(target,{character_uid:uid,model_type:'live3d',live3d_sub_type:'mmd',mmd:'cat.pmx'});
+        ctx.getMmdSettingsUid = name => name === 'B' ? uid : null;
+        await startUnnamedMmdPage(ctx, () => ({success:true,lanlan_name:'B'}));
+        assert.equal(ctx.window._modelManagerLoadedOwner,undefined);
+        ctx.mmdAnimationSelect.dispatchEvent(new dom.window.Event('change'));
+        recover();
+        ctx.characterName = await ctx.getCharacterName();
+        assert.deepEqual(await save(),{mmd:'cat.pmx',expected_character_uid:uid,mmd_animation:'old.vmd'});
+        assert.equal(ctx.window._modelManagerCharacterName,'B');
+    });
+}
+
+test('a legacy MMD choice made before page_config recovers needs a fresh selection', async t => {
+    const {dom,ctx,save,target,recover,writes} = mmdMotionFixture(t);
+    Object.assign(target,{character_uid:null,model_type:'live3d',live3d_sub_type:'mmd',mmd:'cat.pmx'});
+    ctx.getMmdSettingsUid = () => null;
+    let online = false;
+    await startUnnamedMmdPage(ctx, () => ({success:online,lanlan_name:'B'}));
+    const choose = () => ctx.mmdAnimationSelect.dispatchEvent(new dom.window.Event('change'));
+    choose();
+    online = true;
+    recover();
+    ctx.characterName = await ctx.getCharacterName();
+    await assert.rejects(save(), /checkBinding/);
+    assert.equal(writes.length,0);
+    choose();
+    assert.deepEqual(await save(),{mmd:'cat.pmx',expected_character_uid:null,mmd_animation:'old.vmd'});
+});
+
+test('late page_config does not replace a newly selected MMD character', async t => {
+    const {ctx} = mmdMotionFixture(t);
+    let finish;
+    const loading = startUnnamedMmdPage(ctx, () => new Promise(resolve=>{finish=resolve;}));
+    ctx.characterRevision++;
+    ctx.window.location.search = '?lanlan_name=C';
+    ctx.window._modelManagerCharacterName = 'C';
+    finish({success:true,lanlan_name:'B'});
+    await loading;
+    assert.equal(ctx.window._modelManagerCharacterName,'C');
+    assert.equal(ctx.captureMmdEditOwner().name,'C');
+});
+
 test('manual MMD preview retries unowned edits without saving catalog defaults or crossing cards', async t => {
     const {dom,document,ctx,save,modelOnly,target,writes,recover} = mmdMotionFixture(t);
     delete ctx.window._modelManagerLoadedOwner;

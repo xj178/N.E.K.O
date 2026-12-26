@@ -1773,7 +1773,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     // 获取 lanlan_name 的辅助函数
     async function getCharacterName() {
         // 优先从 URL 获取
-        const urlParams = new URLSearchParams(window.location.search);
+        const search = window.location.search;
+        const urlParams = new URLSearchParams(search);
         let characterName = urlParams.get('lanlan_name') || '';
 
         // 如果 URL 中没有，从 API 获取（使用 RequestHelper）
@@ -1782,6 +1783,11 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const data = await RequestHelper.fetchJson('/api/config/page_config');
                 if (data.success) {
                     characterName = data.lanlan_name || '';
+                    // Manual edits need the name even if the subsequent roster read fails.
+                    // A late lookup must not replace a selection made while it was pending.
+                    if (characterName && !window._modelManagerCharacterName && window.location.search === search) {
+                        window._modelManagerCharacterName = characterName;
+                    }
                 }
             } catch (error) {
                 console.error('获取 lanlan_name 失败:', error);
@@ -5071,7 +5077,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         const name = window._modelManagerCharacterName;
         // Keep the card identity across edits, including uploads and catalog rebuilds.
         // Only switching the character can release a known UID (or a verified legacy null).
-        if (manualMmdOwner?.revision !== characterRevision) {
+        if (manualMmdOwner?.revision !== characterRevision ||
+            (!manualMmdOwner.name && manualMmdOwner.uid === undefined && name)) {
             const uid = name && (getMmdSettingsUid(name) || window.wardrobeCardUid?.(name));
             manualMmdOwner = { name, uid: uid || undefined, revision: characterRevision };
         }
