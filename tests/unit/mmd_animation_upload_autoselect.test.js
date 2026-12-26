@@ -166,7 +166,7 @@ function loadVmdUploadHandler({ listBefore, listAfter, uploadResponse, modelLoad
         document: { createElement: () => new FakeOption() },
         t: (_key, fallback) => fallback,
         console,
-        window: { mmdManager: modelLoaded ? { currentModel: {} } : null },
+        window: { _modelManagerCharacterName: 'B', wardrobeCardUid: () => 'replacement', mmdManager: modelLoaded ? { currentModel: {} } : null },
         FormData: class { append() {} },
         fetch: async () => {
             listPayload = listAfter;
@@ -180,7 +180,9 @@ function loadVmdUploadHandler({ listBefore, listAfter, uploadResponse, modelLoad
         uploadMmdAnimationBtn: null,
         // Disabled by default in templates/model_manager.html.
         playMmdAnimationBtn: { disabled: true },
+        getMmdSettingsUid: () => null,
         characterRevision: 1,
+        manualMmdOwner: {name:'B', uid:'original', revision:1},
         isMmdAnimationUploading: false,
         isMmdAnimationPlaying: false,
         mmdAnimationFileUpload: {
@@ -205,6 +207,7 @@ function loadVmdUploadHandler({ listBefore, listAfter, uploadResponse, modelLoad
         select,
         buttonTextUpdates,
         playButton: sandbox.playMmdAnimationBtn,
+        get uploadOwner() { return sandbox.mmdMotionSelection?.owner; },
         loadInitialList: () => sandbox.helpers.loadMMDAnimations(),
         upload: filename => changeHandler({ target: { files: [{ name: filename }] } }),
     };
@@ -225,6 +228,7 @@ for (const filename of NAMES) {
 
         await page.upload(filename);
 
+        assert.equal(page.uploadOwner?.uid, 'original');
         assert.equal(page.select.value, `/user_mmd/animation/${filename}`);
         assert.equal(page.buttonTextUpdates.at(-1), `/user_mmd/animation/${filename}`);
         // The play button starts disabled (nothing previewed yet) and must be usable now.

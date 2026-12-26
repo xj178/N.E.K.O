@@ -1862,6 +1862,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     let vrmLightingOwner = null;
     let mmdIdleOwner = null;
     let mmdMotionSelection = null;
+    let manualMmdOwner = null;
     // A confirmed binding, a completed local transfer and a restored preview
     // are separate milestones. Retry only the stages that have not succeeded.
     let linkedSaveReceipt = null;
@@ -2173,19 +2174,32 @@ document.addEventListener('DOMContentLoaded', async () => {
                 if (!loaded && !linking && pending.length) {
                     // A failed read must leave the edits dirty, not advance the saved snapshot.
                     const data = await RequestHelper.fetchJson('/api/characters', { cache: 'no-store' });
-                    const card = data?.['猫娘']?.[characterName];
+                    const roster = data?.['猫娘'];
+                    const card = roster && Object.hasOwn(roster, characterName) && roster[characterName];
                     const verifiedUid = card?._reserved?.character_uid || card?.character_uid || null;
-                    const matchesCard = edit => edit.revision === characterRevision &&
-                        (!edit.name || edit.name === characterName) &&
-                        (edit.uid === undefined || edit.uid === verifiedUid);
                     const controlsChanged = idle !== mmdIdleOwner || selection !== mmdMotionSelection ||
                         (motion && motion.value !== mmdAnimationSelect?.value);
                     if (!card || !isCurrentPreview() || controlsChanged || window._modelManagerLoadedOwner ||
                         (uid && uid !== verifiedUid) || getMmdSettingsUid(characterName) !== uid ||
-                        !pending.every(matchesCard)) {
+                        manualMmdOwner?.revision !== characterRevision) {
                         throw new Error(t('live2d.saveModelSettingsFailed', '保存模型设置失败'));
                     }
-                    for (const edit of pending) Object.assign(edit, { name: characterName, uid: verifiedUid });
+                    const owner = manualMmdOwner;
+                    const avatar = card._reserved?.avatar;
+                    const legacyMatch = !verifiedUid && !owner.uid && owner.name === characterName &&
+                        ['live3d', 'vrm'].includes(avatar?.model_type || card.model_type) &&
+                        (avatar?.live3d_sub_type || card.live3d_sub_type) === 'mmd' &&
+                        (avatar?.mmd?.model_path || card.mmd?.model_path || card.mmd) === modelData.mmd;
+                    if (owner.uid === undefined && verifiedUid && (!owner.name || owner.name === characterName)) {
+                        // A newly discovered UID is usable for future choices only. Never
+                        // relabel edits made before we knew which same-name card was present.
+                        manualMmdOwner = { name: characterName, uid: verifiedUid, revision: characterRevision };
+                    }
+                    if (!pending.every(edit => edit === manualMmdOwner) || owner.name !== characterName ||
+                        (verifiedUid ? owner.uid !== verifiedUid : !legacyMatch)) {
+                        throw new Error(t('wardrobe.checkBinding', '无法确认目标绑定。请核对后重试，或重新选择模型再保存。'));
+                    }
+                    owner.uid = verifiedUid;
                     modelData.expected_character_uid = verifiedUid;
                     if (!pending.includes(motion?.owner)) delete modelData.mmd_animation;
                     if (!pending.includes(idle)) delete modelData.mmd_idle_animation;
@@ -5055,8 +5069,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         // Manual preview can still work after the initial character read failed.
         // Keep this intent local to the editor until the card has been verified.
         const name = window._modelManagerCharacterName;
-        const uid = name && (getMmdSettingsUid(name) || window.wardrobeCardUid?.(name));
-        return { name, uid: uid || undefined, revision: characterRevision };
+        // Keep the card identity across edits, including uploads and catalog rebuilds.
+        // Only switching the character can release a known UID (or a verified legacy null).
+        if (manualMmdOwner?.revision !== characterRevision) {
+            const uid = name && (getMmdSettingsUid(name) || window.wardrobeCardUid?.(name));
+            manualMmdOwner = { name, uid: uid || undefined, revision: characterRevision };
+        }
+        return manualMmdOwner;
     }
 
     async function loadMMDAnimations() {

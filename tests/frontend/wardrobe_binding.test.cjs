@@ -2741,7 +2741,7 @@ function mmdMotionFixture(t) {
         document, characterRevision:1, characterName:'B', linkedTarget:null, linkedUid:null,
         isCurrentPreview:()=>true,
         mmdAnimationSelect:document.querySelector('select'), playMmdAnimationBtn:null,
-        mmdIdleOwner:owner, mmdMotionSelection:null, isMmdAnimationPlaying:false,
+        mmdIdleOwner:owner, mmdMotionSelection:null, manualMmdOwner:null, isMmdAnimationPlaying:false,
         updateMMDAnimationSelectButtonText(){}, startIdleRotation(){}, loadMmdSettingsFromServer:async()=>true,
         getMmdSettingsUid:()=>owner.uid, savingModelType:'live3d', effectiveLive3dSubType:'mmd',
         positionPath:'', captureSettingsSnapshot:()=>({live3d:'cat.pmx'}),
@@ -2795,16 +2795,65 @@ test('manual MMD preview retries unowned edits without saving catalog defaults o
     assert.deepEqual(await save(),{...modelOnly,mmd_animation:'old.vmd',mmd_idle_animation:[]});
 });
 
-test('manual idle selection without settings pins the verified uid across retries', async t => {
+test('manual idle edits require reselection after discovering a UID and pin it across edits', async t => {
     const {document,ctx,save,modelOnly,target,writes,recover} = mmdMotionFixture(t);
     delete ctx.window._modelManagerLoadedOwner;
     ctx.getMmdSettingsUid=()=>null;
     await ctx.loadMmdIdleAnimationOptions();
     document.querySelector('input').click();
     recover();
+    await assert.rejects(save(), /checkBinding/);
+    assert.equal(writes.length,0);
+    document.querySelector('input').click();
+    document.querySelector('input').click();
     assert.deepEqual(await save(),{...modelOnly,mmd_idle_animation:[]});
     target.character_uid='replacement';
-    await assert.rejects(save(), /saveModelSettingsFailed/);
+    document.querySelector('input').click();
+    await assert.rejects(save(), /checkBinding/);
+    ctx.window.wardrobeCardUid=()=>target.character_uid;
+    document.querySelector('input').click();
+    await assert.rejects(save(), /checkBinding/);
+    assert.equal(writes.length,1);
+});
+
+test('manual VMD reselection keeps the original card until a character switch', async t => {
+    const {dom,ctx,save,modelOnly,target,writes,recover} = mmdMotionFixture(t);
+    delete ctx.window._modelManagerLoadedOwner;
+    ctx.getMmdSettingsUid=()=>null;
+    ctx.window.wardrobeCardUid=()=>target.character_uid;
+    const select = () => ctx.mmdAnimationSelect.dispatchEvent(new dom.window.Event('change'));
+    recover();
+    select();
+    assert.deepEqual(await save(),{...modelOnly,mmd_animation:'old.vmd'});
+    target.character_uid='replacement';
+    ctx.mmdAnimationSelect.value='_no_motion_';
+    select();
+    await assert.rejects(save(), /checkBinding/);
+    assert.equal(writes.length,1);
+    ctx.characterRevision++;
+    select();
+    assert.deepEqual(await save(),{mmd:'cat.pmx',expected_character_uid:'replacement',mmd_animation:''});
+});
+
+test('manual legacy MMD edits require the exact active binding and cannot follow an assigned UID', async t => {
+    const {dom,ctx,save,target,writes,recover} = mmdMotionFixture(t);
+    delete ctx.window._modelManagerLoadedOwner;
+    ctx.getMmdSettingsUid=()=>null;
+    delete target.character_uid;
+    Object.assign(target,{model_type:'live3d',live3d_sub_type:'vrm',mmd:'cat.pmx'});
+    const select = () => ctx.mmdAnimationSelect.dispatchEvent(new dom.window.Event('change'));
+    recover();
+    select();
+    await assert.rejects(save(), /checkBinding/);
+    target.live3d_sub_type='mmd';
+    target.mmd='other/cat.pmx';
+    await assert.rejects(save(), /checkBinding/);
+    target.mmd='cat.pmx';
+    assert.deepEqual(await save(),{mmd:'cat.pmx',expected_character_uid:null,mmd_animation:'old.vmd'});
+    target.character_uid='replacement';
+    ctx.window.wardrobeCardUid=()=>target.character_uid;
+    select();
+    await assert.rejects(save(), /checkBinding/);
     assert.equal(writes.length,1);
 });
 

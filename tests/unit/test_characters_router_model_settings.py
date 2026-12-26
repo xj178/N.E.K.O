@@ -73,6 +73,42 @@ async def test_pngtuber_retry_uses_save_root_and_file_priority(monkeypatch, tmp_
         assert await probe() == characters_router_module._infer_pngtuber_metadata_from_idle(idle)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('source', ['user_pngtuber', 'static', 'workshop'])
+@pytest.mark.parametrize('redirect', ['folder', 'metadata'])
+async def test_pngtuber_inference_stays_in_asset_library(monkeypatch, tmp_path, source, redirect):
+    cfg = DummyConfigManager({'猫娘': {'B': {}}})
+    cfg.project_root = tmp_path
+    cfg.workshop_dir = tmp_path / 'workshop'
+    cfg.pngtuber_dir = tmp_path / 'user_pngtuber'
+    monkeypatch.setattr(characters_router_module, 'get_config_manager', lambda: cfg)
+    folder = tmp_path / source / '123'
+    folder.mkdir(parents=True)
+    outside = tmp_path / (source + '-other')
+    outside.mkdir()
+    filename = 'metadata.pngtube-remix.json'
+    (outside / filename).write_text('{}')
+    (folder / filename).write_text('{}')
+    (folder / 'metadata.json').write_text('{}')
+    redirected = folder if redirect == 'folder' else folder / filename
+    target = outside if redirect == 'folder' else outside / filename
+    # Simulate resolved links/junctions even on Windows hosts without symlink privileges.
+    resolve = type(tmp_path).resolve
+
+    def resolve_link(path, *args, **kwargs):
+        if path == redirected:
+            return target
+        return resolve(path, *args, **kwargs)
+
+    monkeypatch.setattr(type(tmp_path), 'resolve', resolve_link)
+    idle = f'/{source}/123/idle.png'
+    expected = '' if redirect == 'folder' else f'/{source}/123/metadata.json'
+    response = await characters_router_module.get_pngtuber_metadata_for_retry('B', idle)
+    assert response.status_code == 200
+    assert json.loads(response.body)['metadata'] == expected
+    assert characters_router_module._infer_pngtuber_metadata_from_idle(idle) == expected
+
+
 def test_live2d_idle_animation_is_reserved_and_hidden_from_editable_fields():
     assert 'live2d_idle_animation' in CHARACTER_RESERVED_FIELDS
 

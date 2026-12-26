@@ -442,15 +442,18 @@ def _infer_pngtuber_metadata_from_idle(idle_path: str, *, strict: bool = False) 
     try:
         config_manager = get_config_manager()
         if source_prefix == 'user_pngtuber':
-            root = config_manager.pngtuber_dir / model_folder
-            url_prefix = '/user_pngtuber'
+            library = config_manager.pngtuber_dir
         elif source_prefix == 'static':
-            root = config_manager.project_root / 'static' / model_folder
-            url_prefix = '/static'
+            library = config_manager.project_root / 'static'
         elif source_prefix == 'workshop':
-            root = config_manager.workshop_dir / model_folder
-            url_prefix = '/workshop'
+            library = config_manager.workshop_dir
         else:
+            return ''
+        # Retry probes and saves share this lookup. Resolve the directory first
+        # so a redirected model never triggers sibling lookups outside its library.
+        library = library.resolve()
+        root = (library / model_folder).resolve()
+        if not root.is_relative_to(library) or root == library:
             return ''
     except Exception:
         if strict:
@@ -462,15 +465,18 @@ def _infer_pngtuber_metadata_from_idle(idle_path: str, *, strict: bool = False) 
         'metadata.json',
     ):
         try:
-            is_file = stat.S_ISREG((root / filename).stat().st_mode)
+            candidate = (root / filename).resolve()
+            if not candidate.is_relative_to(library):
+                continue
+            is_file = stat.S_ISREG(candidate.stat().st_mode)
         except FileNotFoundError:
             continue
-        except OSError:
+        except (OSError, ValueError, RuntimeError):
             if strict:
                 raise
             continue
         if is_file:
-            return f'{url_prefix}/{model_folder}/{filename}'
+            return f'/{source_prefix}/{model_folder}/{filename}'
     return ''
 
 
@@ -489,7 +495,7 @@ async def get_pngtuber_metadata_for_retry(name: str, idle_image: str = ''):
         return JSONResponse({'success': False}, status_code=409)
     try:
         metadata = await asyncio.to_thread(_infer_pngtuber_metadata_from_idle, idle, strict=True)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):
         return JSONResponse({'success': False}, status_code=503)
     return JSONResponse({'success': True, 'idle_image': idle, 'metadata': metadata},
                         headers={'Cache-Control': 'no-store'})
@@ -933,7 +939,7 @@ async def update_catgirl_l2d(name: str, request: Request):
                 if data.get('preserve_pngtuber_placement') is True and 'expected_pngtuber_metadata' in data:
                     try:
                         metadata_path = await asyncio.to_thread(_infer_pngtuber_metadata_from_idle, idle_image, strict=True)
-                    except (OSError, ValueError):
+                    except (OSError, ValueError, RuntimeError):
                         return JSONResponse({'success': False, 'error': 'PNGTuber metadata unavailable'}, status_code=503)
                     if metadata_path != data['expected_pngtuber_metadata']:
                         return JSONResponse({'success': False, 'error': 'PNGTuber metadata changed'}, status_code=409)
