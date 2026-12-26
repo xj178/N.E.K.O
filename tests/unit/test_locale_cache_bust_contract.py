@@ -66,6 +66,8 @@ LOCALE_VERSION_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9._-]*$")
 RETIRED_LOCALE_VERSIONS = frozenset(
     {
         "2026-12-26-settings-search",
+        "2026-12-26-wardrobe-settings-search-merge",
+        "2026-12-26-hopscotch-assist-provider",
         "2026-12-26-wardrobe-rollback-retry",
         "2026-12-26-wardrobe-source-retained",
         "2026-12-26-wardrobe-link-retry",
@@ -74,6 +76,7 @@ RETIRED_LOCALE_VERSIONS = frozenset(
         "2026-12-26-wardrobe-transfer-conflict",
         "2026-12-25-wardrobe-cloud-confirm",
         "2026-12-25-wardrobe-touch",
+        "2026-12-20-hopscotch-assist-provider",
         "2026-12-24-neko-wording-partner-merge",
         "2026-12-24-sticker-save-partner-merge",
         "2026-12-24-neko-wording-main-merge",
@@ -1020,7 +1023,7 @@ RETIRED_LOCALE_VERSIONS = frozenset(
 #
 # Arrays expand by index too, so appending badminton.lines.* dialogue also fails:
 # stale caches yield undefined, equivalent to missing keys.
-LOCALE_KEY_SIGNATURE = "a12250dc34251da2666b4ab9307b0d49a547fcdbc79f7c7beee3c19ffff006d0"
+LOCALE_KEY_SIGNATURE = "431aa73d4d05356e47a2ac485f9b0967c309a9d2457b40701e87989780d2b936"
 
 
 _BUMP_INSTRUCTIONS = (
