@@ -1539,7 +1539,7 @@ body.memory-browser-page .editor[data-orbit-scroll] :is(
         & .memory-side, & #memory-panel-imprint > #memory-imprint-toast-slot {
             inset-block-start: calc(var(--nk-s-10) + var(--nk-s-4));
         }
-        & #memory-recent-toast-slot, & #memory-profile-toast-slot {
+        & #memory-recent-toast-slot, & #memory-panel-profile > #memory-profile-toast-slot {
             inset-inline: 0;
             inset-block: auto calc(100% + var(--nk-s-2));
         }
@@ -1834,7 +1834,12 @@ body.memory-browser-page .editor[data-orbit-scroll] :is(
         & .cluster-page-body { min-height: 144px; }
         & .cluster-page-head { padding-bottom: 5px; }
         & .cluster-page-pager { padding-top: 5px; }
-        & .cluster-page-list { min-height: 72px; --orbit-edge: var(--nk-s-2); }
+        & .cluster-page-list {
+            min-height: 72px;
+            --orbit-edge: var(--nk-s-2);
+            /* 清单到底后继续滚外层，露出星团翻页按钮。 */
+            overscroll-behavior: auto;
+        }
         & .cluster-page-row { padding-block: 6px; }
         & .imprint-page-map .imprint-attention-banner {
             margin-bottom: 6px;
@@ -1926,6 +1931,11 @@ body.memory-browser-page .editor[data-orbit-scroll] :is(
                 grid-area: 2 / 1;
                 min-height: 0;
                 filter: none;
+            }
+            /* 先为页签、便签标题、操作和保存栏留位，避免首字输入时保存栏挤走光标所在行。 */
+            & textarea.nk-textarea.recent-note-input {
+                --nk-textarea-max: calc(var(--orbit-panel-height) - 292px);
+                min-height: 0;
             }
             & .recent-note-sheet {
                 margin-block: auto;

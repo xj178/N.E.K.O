@@ -11435,8 +11435,54 @@ def test_memory_browser_orbit_tabs_and_toast_width(
 
 
 @pytest.mark.frontend
+@pytest.mark.parametrize("width,height", [(1080, 650), (1280, 720), (1440, 900), (1920, 1080)])
+def test_orbit_profile_list_retry_clears_health_card(
+    mock_page: Page, running_server: str, seed_memory_file: Path, width: int, height: int,
+):
+    _install_ready_memory_browser_routes(mock_page, seed_memory_file, overview_data=_profile_overview())
+    mock_page.set_viewport_size({"width": width, "height": height})
+    mock_page.goto(f"{running_server}/memory_browser?tab=profile")
+    _open_profile_list(mock_page)
+    health = mock_page.locator(".profile-health-slot")
+    expect(health).to_be_visible()
+    mock_page.route("**/api/memory/overview/**", lambda route: route.fulfill(status=503, json={"success": False}))
+    mock_page.evaluate("() => window.nekoMemoryImprint.refresh()")
+    slot = mock_page.locator("#memory-profile-toast-slot")
+    _assert_centers_reachable(slot.get_by_role("button", name="重试"))
+    _assert_centers_reachable(health.get_by_role("button", name="完整诊断"))
+    toast = slot.bounding_box()
+    assert toast["y"] + toast["height"] <= health.bounding_box()["y"]
+
+
+@pytest.mark.frontend
+@pytest.mark.parametrize("width,height", [(1080, 650), (1280, 720), (1440, 900), (1920, 1080)])
+def test_orbit_long_memo_keeps_actions_visible(
+    mock_page: Page, running_server: str, seed_memory_file: Path, width: int, height: int,
+):
+    mock_page.set_viewport_size({"width": width, "height": height})
+    memo = "我们约好周末一起去看电影。" * 24
+    rows = [{"type": "system", "data": {"content": "先前对话的备忘录: " + memo}}]
+    _open_recent_talk(mock_page, running_server, seed_memory_file, rows)
+    box = _edit_memo(mock_page)
+    actions = mock_page.locator(".recent-note-edit .recent-edit-acts")
+    _assert_centers_reachable(actions.get_by_role("button"))
+    mock_page.keyboard.insert_text("好")
+    expect(box).to_have_value(memo + "好")
+    _settle_animations(mock_page.locator("#memory-save-bar"))
+    expect(actions.get_by_role("button")).to_have_text(["改好了", "取消"])
+    _assert_centers_reachable(actions.get_by_role("button"))
+    expect(box).to_be_in_viewport(ratio=0.99)
+    # Chromium reveals the caret, leaving the bottom padding and part of the leading below it.
+    assert box.evaluate("""n => {
+        const style = getComputedStyle(n);
+        const leading = parseFloat(style.lineHeight) - parseFloat(style.fontSize);
+        return n.scrollHeight - n.clientHeight - n.scrollTop <= parseFloat(style.paddingBottom) + leading / 2 + 1;
+    }""")
+
+
+@pytest.mark.frontend
 def test_recent_memo_keeps_closing_punctuation(mock_page: Page, running_server: str, seed_memory_file: Path):
-    sentences = ["我们约好周末一起去看电影" * 4 + end for end in ("。”", "！」", "？）")]
+    sentences = ["我们约好周末一起去看电影" * 4 + end for end in ("。”", "！」", "？）", '。"', "！'", "？)")]
     sentences.extend(["真的吗！？" + "”" * 40000, "尾段"])
     rows = [{"type": "system", "data": {"content": "先前对话的备忘录: " + "".join(sentences)}}]
     _open_recent_talk(mock_page, running_server, seed_memory_file, rows)
@@ -13314,6 +13360,28 @@ def _assert_camera_is_on(members: list, picked: list, w: float, h: float) -> Non
     assert abs((min(ys) + max(ys)) / 2 - h / 2) <= h * 0.15
     # 48px from every edge; half a pixel of slack for the arithmetic
     assert 47.5 <= picked[0] <= w - 47.5 and 47.5 <= picked[1] <= h - 47.5
+
+
+@pytest.mark.frontend
+@pytest.mark.parametrize("width,height", [(1080, 650), (1280, 720)])
+def test_orbit_cluster_list_scroll_reaches_pager(
+    mock_page: Page, running_server: str, seed_memory_file: Path, width: int, height: int,
+):
+    _install_ready_memory_browser_routes(mock_page, seed_memory_file)
+    payload = _star_map_payload()
+    mock_page.route("**/api/memory/star_map/**", lambda route: route.fulfill(json=payload))
+    mock_page.set_viewport_size({"width": width, "height": height})
+    mock_page.goto(f"{running_server}/memory_browser")
+    cluster = mock_page.locator("#memory-cluster-page")
+    rows = cluster.locator(".cluster-page-list")
+    rows.hover()
+    rows.evaluate("n => { n.scrollTop = n.scrollHeight; }")
+    mock_page.mouse.wheel(0, 400)
+    buttons = cluster.locator(".cluster-page-pager button")
+    expect(buttons).to_have_count(2)
+    for button in buttons.all():
+        expect(button).to_be_in_viewport(ratio=0.98)
+    _assert_centers_reachable(buttons)
 
 
 @pytest.mark.frontend

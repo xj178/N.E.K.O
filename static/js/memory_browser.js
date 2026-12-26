@@ -5247,7 +5247,7 @@
             const block = recentNode('span', { className: 'recent-note-paragraph' });
             // Chromium 对超长、不能在行首出现的标点串排版很慢。只在串内给出断行机会，不改原文。
             let offset = 0;
-            for (const run of paragraph.matchAll(/[。！？”’」』）】》]{128}(?=[。！？”’」』）】》])/gu)) {
+            for (const run of paragraph.matchAll(/[。！？”’」』）】》"')]{128}(?=[。！？”’」』）】》"')])/gu)) {
                 const end = run.index + run[0].length;
                 block.append(paragraph.slice(offset, end), document.createElement('wbr'));
                 offset = end;
@@ -5258,7 +5258,7 @@
         }
         // 向前一次读完句末标点和收尾引号，避免在长串引号中反复回溯。
         let start = 0;
-        for (const boundary of text.matchAll(/[。！？][。！？”’」』）】》]*|，(?=期间|此前|之前|之后|随后)|\n|$/gu)) {
+        for (const boundary of text.matchAll(/[。！？][。！？”’」』）】》"')]*|，(?=期间|此前|之前|之后|随后)|\n|$/gu)) {
             const end = boundary.index + boundary[0].length;
             if (end === start) continue;
             const sentence = text.slice(start, end);
