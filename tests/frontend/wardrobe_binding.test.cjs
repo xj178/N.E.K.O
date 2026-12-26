@@ -2481,14 +2481,23 @@ function vrmReloadFixture() {
 test('MMD save sends only local controls despite a different card in shared storage', async () => {
     const collected = {lighting:{ambientIntensity:1},rendering:{exposure:1.2}};
     let sent;
-    const ctx = {characterName:'B',saveMmdSettings:true,linking:false,settingsSkipped:false,_mmdSettingsLoadPromise:null,
+    const ctx = {characterName:'B',modelData:{expected_character_uid:'uid-b'},saveMmdSettings:true,
+        linking:false,settingsSkipped:false,_mmdSettingsLoadPromise:null,
         isCurrentPreview:()=>true,retryMmdSettingsForSave:async()=>{},
         collectMmdSettings:()=>collected,captureMmdLightingSnapshot:()=>({}),submittedSettings:{},
         localStorage:{getItem:()=>JSON.stringify({physics:{enabled:false},rendering:{pixelRatio:2}})},
         RequestHelper:{fetchJson:async (url,options)=>{sent=JSON.parse(options.body);return {success:true};}}};
     await vm.runInNewContext('(async()=>{' +
         section('let mmdSettingsResult = null;', 'const modelDisplayName =')+'})()',ctx);
+    assert.equal(sent.expected_character_uid,'uid-b');
     assert.deepEqual(sent,collected);
+    sent = null;
+    ctx.console = {warn(){}};
+    collected.expected_character_uid = 'replacement';
+    const retry = await vm.runInNewContext('(async()=>{' +
+        section('let mmdSettingsResult = null;', 'const modelDisplayName =')+'return mmdSettingsResult;})()',ctx);
+    assert.equal(retry.success,false);
+    assert.equal(sent,null);
 });
 
 test('ordinary MMD loads cannot import another window’s settings through the shared cache', async () => {
@@ -2510,7 +2519,7 @@ test('ordinary MMD loads cannot import another window’s settings through the s
     assert.equal(await controls.loadMmdSettingsFromServer(),false);
     assert.equal(slider.value,3);
     const writes = [];
-    const ctx = {characterName:'A',saveMmdSettings:true,linking:false,settingsSkipped:false,_mmdSettingsLoadPromise:null,
+    const ctx = {characterName:'A',modelData:{},saveMmdSettings:true,linking:false,settingsSkipped:false,_mmdSettingsLoadPromise:null,
         isCurrentPreview:()=>true,retryMmdSettingsForSave:controls.retryMmdSettingsForSave,
         collectMmdSettings:controls.collectMmdSettings, captureMmdLightingSnapshot:()=>({}), submittedSettings:{},
         console:{warn(){}},RequestHelper:{fetchJson:async(url,opt)=>{writes.push(JSON.parse(opt.body));return {success:true};}}};
@@ -2550,7 +2559,7 @@ test('MMD Save retries only its failed load and keeps edits across failures and 
         }}
     });
     controls.setupMmdControlBindings();
-    const ctx = {characterName:'A',saveMmdSettings:true,linking:false,settingsSkipped:false,_mmdSettingsLoadPromise:null,
+    const ctx = {characterName:'A',modelData:{},saveMmdSettings:true,linking:false,settingsSkipped:false,_mmdSettingsLoadPromise:null,
         isCurrentPreview:()=>true,retryMmdSettingsForSave:controls.retryMmdSettingsForSave,
         collectMmdSettings:controls.collectMmdSettings,captureMmdLightingSnapshot:()=>({}),submittedSettings:{},
         console:{warn(){}},RequestHelper:{fetchJson:async(url,opt)=>{writes.push(JSON.parse(opt.body));return {success:true};}}};
@@ -2713,7 +2722,7 @@ test('MMD restore fetches the target after an older request and refuses failed o
     assert.equal(await reload(),target);
 });
 
-test('MMD catalog defaults cannot replace saved motions after character reads fail', async t => {
+function mmdMotionFixture(t) {
     const {createRequire} = require('node:module');
     const {JSDOM} = createRequire(path.resolve(__dirname,'../../frontend/react-neko-chat/package.json'))('jsdom');
     const dom = new JSDOM('<div id="mmd-idle-animation-multiselect"><div class="idle-animation-options"></div></div>'
@@ -2724,11 +2733,13 @@ test('MMD catalog defaults cannot replace saved motions after character reads fa
     const {ctx,target} = vrmReloadFixture();
     const owner = {name:'B',uid:'uid-b'};
     ctx.window._modelManagerLoadedOwner = owner;
+    ctx.window._modelManagerCharacterName = 'B';
     const writes = [];
     let failed = true;
     target.mmd_idle_animations = ['pose.vmd'];
     Object.assign(ctx,createModelManagerIdleAnimationPicker({document,window:ctx.window,normalizeBundledVrmAnimationUrl:v=>v}),{
         document, characterRevision:1, characterName:'B', linkedTarget:null, linkedUid:null,
+        isCurrentPreview:()=>true,
         mmdAnimationSelect:document.querySelector('select'), playMmdAnimationBtn:null,
         mmdIdleOwner:owner, mmdMotionSelection:null, isMmdAnimationPlaying:false,
         updateMMDAnimationSelectButtonText(){}, startIdleRotation(){}, loadMmdSettingsFromServer:async()=>true,
@@ -2745,7 +2756,8 @@ test('MMD catalog defaults cannot replace saved motions after character reads fa
             return {success:true};
         }}
     });
-    vm.runInContext(section('async function loadMmdIdleAnimationOptions()', 'setupMmdControlBindings();')
+    vm.runInContext(section('function captureMmdEditOwner()', 'async function loadMMDAnimations()')
+        + section('async function loadMmdIdleAnimationOptions()', 'setupMmdControlBindings();')
         + section('function onIdleAnimationCheckboxChange(', 'async function loadIdleAnimationOptions()')
         + 'if (mmdAnimationSelect) {' + section("mmdAnimationSelect.addEventListener('change'",'function updateMMDAnimationPlayButtonIcon()'),ctx);
     const save = async () => {
@@ -2757,6 +2769,47 @@ test('MMD catalog defaults cannot replace saved motions after character reads fa
     };
     const restore = () => ctx.loadCharacterLighting({restore:true,isMmdSuperseded:()=>false});
     const modelOnly = {mmd:'cat.pmx',expected_character_uid:'uid-b'};
+    return {dom,document,ctx,save,restore,modelOnly,target,writes,recover(){failed=false;}};
+}
+
+test('manual MMD preview retries unowned edits without saving catalog defaults or crossing cards', async t => {
+    const {dom,document,ctx,save,modelOnly,target,writes,recover} = mmdMotionFixture(t);
+    delete ctx.window._modelManagerLoadedOwner;
+    assert.equal(await ctx.loadMmdIdleAnimationOptions(),true);
+    await ctx.restoreMmdIdleAnimation();
+    ctx.mmdAnimationSelect.dispatchEvent(new dom.window.Event('change'));
+    assert.equal(ctx.window.hasUnsavedChanges,true);
+    await assert.rejects(save(), /unavailable/);
+    assert.equal(writes.length,0);
+    recover();
+    assert.deepEqual(await save(),{...modelOnly,mmd_animation:'old.vmd'});
+    assert.equal(ctx.window._modelManagerLoadedOwner,undefined);
+    document.querySelector('input').click();
+    target.character_uid='replacement';
+    await assert.rejects(save(), /saveModelSettingsFailed/);
+    target.character_uid='uid-b';
+    ctx.isCurrentPreview=()=>false;
+    await assert.rejects(save(), /saveModelSettingsFailed/);
+    assert.equal(writes.length,1);
+    ctx.isCurrentPreview=()=>true;
+    assert.deepEqual(await save(),{...modelOnly,mmd_animation:'old.vmd',mmd_idle_animation:[]});
+});
+
+test('manual idle selection without settings pins the verified uid across retries', async t => {
+    const {document,ctx,save,modelOnly,target,writes,recover} = mmdMotionFixture(t);
+    delete ctx.window._modelManagerLoadedOwner;
+    ctx.getMmdSettingsUid=()=>null;
+    await ctx.loadMmdIdleAnimationOptions();
+    document.querySelector('input').click();
+    recover();
+    assert.deepEqual(await save(),{...modelOnly,mmd_idle_animation:[]});
+    target.character_uid='replacement';
+    await assert.rejects(save(), /saveModelSettingsFailed/);
+    assert.equal(writes.length,1);
+});
+
+test('MMD catalog defaults cannot replace saved motions after character reads fail', async t => {
+    const {dom,document,ctx,save,restore,modelOnly,target,recover} = mmdMotionFixture(t);
     assert.equal(await ctx.loadMmdIdleAnimationOptions(),true);
     await ctx.restoreMmdIdleAnimation();
     assert.equal(await restore(),false);
@@ -2769,7 +2822,7 @@ test('MMD catalog defaults cannot replace saved motions after character reads fa
     assert.deepEqual(await save(),{...modelOnly,mmd_idle_animation:[],mmd_animation:''});
     await ctx.loadMmdIdleAnimationOptions();
     assert.deepEqual(await save(),{...modelOnly,mmd_animation:''});
-    failed = false;
+    recover();
     assert.equal(await restore(),target);
     assert.deepEqual(await save(),{...modelOnly,mmd_idle_animation:['pose.vmd'],mmd_animation:''});
     ctx.window._modelManagerLoadedOwner = {name:'B',uid:'replacement'};

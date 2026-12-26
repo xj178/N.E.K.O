@@ -180,6 +180,7 @@ function loadVmdUploadHandler({ listBefore, listAfter, uploadResponse, modelLoad
         uploadMmdAnimationBtn: null,
         // Disabled by default in templates/model_manager.html.
         playMmdAnimationBtn: { disabled: true },
+        characterRevision: 1,
         isMmdAnimationUploading: false,
         isMmdAnimationPlaying: false,
         mmdAnimationFileUpload: {

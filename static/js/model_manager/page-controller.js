@@ -2166,15 +2166,38 @@ document.addEventListener('DOMContentLoaded', async () => {
                 // The VMD picker is preview-only until selected or uploaded.
                 const loaded = window._modelManagerLoadedOwner;
                 const uid = linking ? linkedUid : getMmdSettingsUid(characterName);
-                const owner = loaded?.name === characterName ? loaded : null;
-                const ready = owner && (linking ? owner.uid === uid : !uid || owner.uid === uid);
-                if (!ready || mmdIdleOwner?.name !== characterName || mmdIdleOwner.uid !== owner.uid) {
-                    delete modelData.mmd_idle_animation;
+                const selection = mmdMotionSelection;
+                const motion = selection?.value === mmdAnimationSelect?.value ? selection : null;
+                const idle = mmdIdleOwner;
+                const pending = [motion?.owner, idle].filter(edit => edit?.revision !== undefined);
+                if (!loaded && !linking && pending.length) {
+                    // A failed read must leave the edits dirty, not advance the saved snapshot.
+                    const data = await RequestHelper.fetchJson('/api/characters', { cache: 'no-store' });
+                    const card = data?.['猫娘']?.[characterName];
+                    const verifiedUid = card?._reserved?.character_uid || card?.character_uid || null;
+                    const matchesCard = edit => edit.revision === characterRevision &&
+                        (!edit.name || edit.name === characterName) &&
+                        (edit.uid === undefined || edit.uid === verifiedUid);
+                    const controlsChanged = idle !== mmdIdleOwner || selection !== mmdMotionSelection ||
+                        (motion && motion.value !== mmdAnimationSelect?.value);
+                    if (!card || !isCurrentPreview() || controlsChanged || window._modelManagerLoadedOwner ||
+                        (uid && uid !== verifiedUid) || getMmdSettingsUid(characterName) !== uid ||
+                        !pending.every(matchesCard)) {
+                        throw new Error(t('live2d.saveModelSettingsFailed', '保存模型设置失败'));
+                    }
+                    for (const edit of pending) Object.assign(edit, { name: characterName, uid: verifiedUid });
+                    modelData.expected_character_uid = verifiedUid;
+                    if (!pending.includes(motion?.owner)) delete modelData.mmd_animation;
+                    if (!pending.includes(idle)) delete modelData.mmd_idle_animation;
+                } else {
+                    const owner = loaded?.name === characterName ? loaded : null;
+                    const ready = owner && (linking ? owner.uid === uid : !uid || owner.uid === uid);
+                    if (!ready || idle?.name !== characterName || idle.uid !== owner.uid) {
+                        delete modelData.mmd_idle_animation;
+                    }
+                    if (!ready || motion?.owner !== owner) delete modelData.mmd_animation;
+                    if (!linking && (uid || owner)) modelData.expected_character_uid = uid || owner.uid;
                 }
-                if (!ready || mmdMotionSelection?.owner !== owner || mmdMotionSelection.value !== mmdAnimationSelect?.value) {
-                    delete modelData.mmd_animation;
-                }
-                if (!linking && (uid || owner)) modelData.expected_character_uid = uid || owner.uid;
             }
             // 模型与光照分别提交。各自发送时记录对应控件，不用回执到达时的值覆盖。
             const submittedSettings = savingModelType === 'live3d' ? captureSettingsSnapshot() : null;
@@ -2287,7 +2310,13 @@ document.addEventListener('DOMContentLoaded', async () => {
                     }
                     if (!settingsSkipped) {
                         const collected = collectMmdSettings(characterName);
-                        if (linking) collected.expected_character_uid = linkedUid || null;
+                        // A settings retry must not redirect the second PUT to a same-name replacement.
+                        if (modelData.expected_character_uid !== undefined) {
+                            if (collected.expected_character_uid && collected.expected_character_uid !== modelData.expected_character_uid) {
+                                throw new Error(t('live2d.saveModelSettingsFailed', '保存模型设置失败'));
+                            }
+                            collected.expected_character_uid = modelData.expected_character_uid;
+                        }
                         // The shared cache may belong to another card. Only submit this editor's controls.
                         Object.assign(submittedSettings, captureMmdLightingSnapshot());
                         mmdSettingsResult = await RequestHelper.fetchJson(
@@ -5021,6 +5050,15 @@ document.addEventListener('DOMContentLoaded', async () => {
         return candidates.find(opt => opt.value.normalize('NFC') === normalizedPath) || null;
     }
 
+    function captureMmdEditOwner() {
+        if (window._modelManagerLoadedOwner) return window._modelManagerLoadedOwner;
+        // Manual preview can still work after the initial character read failed.
+        // Keep this intent local to the editor until the card has been verified.
+        const name = window._modelManagerCharacterName;
+        const uid = name && (getMmdSettingsUid(name) || window.wardrobeCardUid?.(name));
+        return { name, uid: uid || undefined, revision: characterRevision };
+    }
+
     async function loadMMDAnimations() {
         try {
             const data = await RequestHelper.fetchJson('/api/model/mmd/animations');
@@ -5510,7 +5548,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (mmdAnimationSelect) {
         mmdAnimationSelect.addEventListener('change', async (e) => {
             const animPath = e.target.value;
-            mmdMotionSelection = {owner:window._modelManagerLoadedOwner, value:animPath};
+            mmdMotionSelection = {owner:captureMmdEditOwner(), value:animPath};
+            if (animPath) window.hasUnsavedChanges = true;
             updateMMDAnimationSelectButtonText();
 
             // 如果选择的是第一个选项（空值），完全重置播放状态
@@ -5740,7 +5779,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     /** checkbox 变更时触发：更新 header、标记未保存、启动/停止轮换 */
     function onIdleAnimationCheckboxChange(type) {
-        if (type === 'mmd') mmdIdleOwner = window._modelManagerLoadedOwner;
+        if (type === 'mmd') mmdIdleOwner = captureMmdEditOwner();
         const containerId = type === 'vrm' ? 'vrm-idle-animation-multiselect' : 'mmd-idle-animation-multiselect';
         const container = document.getElementById(containerId);
         if (container) updateIdleMultiselectHeader(container);
@@ -7973,7 +8012,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 return;
             }
 
-            const uploadOwner = window._modelManagerLoadedOwner;
+            const uploadOwner = captureMmdEditOwner();
             isMmdAnimationUploading = true;
             if (uploadMmdAnimationBtn) uploadMmdAnimationBtn.disabled = true;
             showStatus(t('live2d.mmdAnimation.uploading', '正在上传VMD动画...'), 0);
@@ -8001,6 +8040,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                         if (newOption) {
                             mmdAnimationSelect.value = newOption.value;
                             mmdMotionSelection = {owner:uploadOwner, value:newOption.value};
+                            window.hasUnsavedChanges = true;
                             // Selecting without a change event keeps the upload from auto-playing,
                             // so enable the play button here; it plays the selected value. Without
                             // a loaded model, playback cannot work; loading the model enables it.
