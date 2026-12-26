@@ -1770,7 +1770,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     // 注意：loadCurrentCharacterModel() 的调用已移到所有事件监听器注册之后
     // 这样才能正确触发 change 事件来加载模型
 
-    // 获取 lanlan_name 的辅助函数
+    let characterRevision = 0;
+    let manualMmdOwner = null;
+    let nameLookupSequence = 0;
+    let appliedNameLookup = 0;
     async function getCharacterName() {
         // 优先从 URL 获取
         const search = window.location.search;
@@ -1779,13 +1782,24 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // 如果 URL 中没有，从 API 获取（使用 RequestHelper）
         if (!characterName) {
+            const revision = characterRevision;
+            const selection = userModelSelectionGeneration;
+            const lookup = ++nameLookupSequence;
             try {
                 const data = await RequestHelper.fetchJson('/api/config/page_config');
-                if (data.success) {
-                    characterName = data.lanlan_name || '';
-                    // Manual edits need the name even if the subsequent roster read fails.
-                    // A late lookup must not replace a selection made while it was pending.
-                    if (characterName && !window._modelManagerCharacterName && window.location.search === search) {
+                if (data.success && data.lanlan_name) {
+                    characterName = data.lanlan_name;
+                    // An unnamed window follows the active card. Never let an older
+                    // lookup undo a newer response or a local character/model choice.
+                    if (revision !== characterRevision || window.location.search !== search) return '';
+                    if (lookup < appliedNameLookup && characterName !== window._modelManagerCharacterName) return '';
+                    if (selection === userModelSelectionGeneration && lookup > appliedNameLookup) {
+                        appliedNameLookup = lookup;
+                        if (manualMmdOwner?.name && manualMmdOwner.name !== characterName) manualMmdOwner = null;
+                        if (window._modelManagerCharacterName && window._modelManagerCharacterName !== characterName) {
+                            window._modelManagerParameterEditedSinceSave = false;
+                            window._modelManagerParameterSaveNoticeShown = false;
+                        }
                         window._modelManagerCharacterName = characterName;
                     }
                 }
@@ -1868,12 +1882,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     let vrmLightingOwner = null;
     let mmdIdleOwner = null;
     let mmdMotionSelection = null;
-    let manualMmdOwner = null;
     // A confirmed binding, a completed local transfer and a restored preview
     // are separate milestones. Retry only the stages that have not succeeded.
     let linkedSaveReceipt = null;
     let characterLoading = true;
-    let characterRevision = 0;
     async function saveModelToCharacter(modelName, itemId, { characterName, positionPath, isCurrentPreview }) {
         const savingModelType = currentModelType;
         let effectiveLive3dSubType = currentLive3dSubType || '';
@@ -2177,7 +2189,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const motion = selection?.value === mmdAnimationSelect?.value ? selection : null;
                 const idle = mmdIdleOwner;
                 const pending = [motion?.owner, idle].filter(edit => edit?.revision !== undefined);
-                if (!loaded && !linking && pending.length) {
+                if (loaded && loaded.name !== characterName && (motion?.owner === loaded || idle === loaded)) {
+                    throw new Error(t('wardrobe.checkBinding', '无法确认目标绑定。请核对后重试，或重新选择模型再保存。'));
+                }
+                if (loaded?.name !== characterName && !linking && pending.length) {
                     // A failed read must leave the edits dirty, not advance the saved snapshot.
                     const data = await RequestHelper.fetchJson('/api/characters', { cache: 'no-store' });
                     const roster = data?.['猫娘'];
@@ -2185,7 +2200,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                     const verifiedUid = card?._reserved?.character_uid || card?.character_uid || null;
                     const controlsChanged = idle !== mmdIdleOwner || selection !== mmdMotionSelection ||
                         (motion && motion.value !== mmdAnimationSelect?.value);
-                    if (!card || !isCurrentPreview() || controlsChanged || window._modelManagerLoadedOwner ||
+                    if (window._modelManagerCharacterName !== characterName || !manualMmdOwner) {
+                        throw new Error(t('wardrobe.checkBinding', '无法确认目标绑定。请核对后重试，或重新选择模型再保存。'));
+                    }
+                    if (!card || !isCurrentPreview() || controlsChanged || window._modelManagerLoadedOwner !== loaded ||
                         (uid && uid !== verifiedUid) || getMmdSettingsUid(characterName) !== uid ||
                         manualMmdOwner?.revision !== characterRevision) {
                         throw new Error(t('live2d.saveModelSettingsFailed', '保存模型设置失败'));
@@ -5071,14 +5089,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     function captureMmdEditOwner() {
-        if (window._modelManagerLoadedOwner) return window._modelManagerLoadedOwner;
+        const name = window._modelManagerCharacterName;
+        const loaded = window._modelManagerLoadedOwner;
+        if (loaded && loaded.name === name) return loaded;
         // Manual preview can still work after the initial character read failed.
         // Keep this intent local to the editor until the card has been verified.
-        const name = window._modelManagerCharacterName;
         // Keep the card identity across edits, including uploads and catalog rebuilds.
         // Only switching the character can release a known UID (or a verified legacy null).
-        if (manualMmdOwner?.revision !== characterRevision ||
-            (!manualMmdOwner.name && manualMmdOwner.uid === undefined && name)) {
+        if (manualMmdOwner?.revision !== characterRevision || manualMmdOwner.name !== name) {
             const uid = name && (getMmdSettingsUid(name) || window.wardrobeCardUid?.(name));
             manualMmdOwner = { name, uid: uid || undefined, revision: characterRevision };
         }

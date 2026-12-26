@@ -518,7 +518,8 @@ async function resolveModelManagerCharacterName() {
     }
     try {
         const data = await RequestHelper.fetchJson('/api/config/page_config');
-        if (data && data.success && data.lanlan_name) {
+        // The controller may already have resolved a newer card while we waited.
+        if (!window._modelManagerCharacterName && data && data.success && data.lanlan_name) {
             window._modelManagerCharacterName = data.lanlan_name;
             rememberModelManagerCharacterNameFallback(window._modelManagerCharacterName);
         }

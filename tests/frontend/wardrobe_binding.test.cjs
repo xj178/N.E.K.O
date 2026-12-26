@@ -2781,7 +2781,7 @@ function startUnnamedMmdPage(ctx, pageConfig) {
     const request = ctx.RequestHelper.fetchJson;
     ctx.RequestHelper.fetchJson = (url, opts) => url === '/api/config/page_config'
         ? pageConfig() : request(url, opts);
-    vm.runInContext(section('async function getCharacterName()', '// 动态设置参数编辑器链接')
+    vm.runInContext(section('let nameLookupSequence = 0;', '// 动态设置参数编辑器链接')
         + section('async function loadCurrentCharacterModel(', '// 所有事件监听器已注册'), ctx);
     return ctx.loadCurrentCharacterModel();
 }
@@ -2817,6 +2817,81 @@ test('a legacy MMD choice made before page_config recovers needs a fresh selecti
     choose();
     assert.deepEqual(await save(),{mmd:'cat.pmx',expected_character_uid:null,mmd_animation:'old.vmd'});
 });
+
+test('a changed page_config rejects prior MMD edits and accepts a fresh selection without reload', async t => {
+    const {dom,ctx,save,recover,writes,modelOnly} = mmdMotionFixture(t);
+    let name = 'A';
+    ctx.getMmdSettingsUid = role => role === 'A' ? 'uid-a' : 'uid-b';
+    await startUnnamedMmdPage(ctx, () => ({success:true,lanlan_name:name}));
+    const choose = () => ctx.mmdAnimationSelect.dispatchEvent(new dom.window.Event('change'));
+    choose();
+    recover();
+    name = 'B';
+    ctx.characterName = await ctx.getCharacterName();
+    await assert.rejects(save(), /checkBinding/);
+    assert.equal(writes.length,0);
+    assert.equal(ctx.window._modelManagerCharacterName,'B');
+    choose();
+    assert.deepEqual(await save(),{...modelOnly,mmd_animation:'old.vmd'});
+});
+
+test('page_config switching away from a loaded card requires a fresh MMD selection', async t => {
+    const {dom,ctx,save,recover,writes,modelOnly} = mmdMotionFixture(t);
+    let name = 'A';
+    await startUnnamedMmdPage(ctx, () => ({success:true,lanlan_name:name}));
+    ctx.window._modelManagerLoadedOwner = {name:'A',uid:'uid-a'};
+    ctx.mmdIdleOwner = null;
+    const choose = () => ctx.mmdAnimationSelect.dispatchEvent(new dom.window.Event('change'));
+    choose();
+    recover();
+    name = 'B';
+    ctx.characterName = await ctx.getCharacterName();
+    await assert.rejects(save(), /checkBinding/);
+    assert.equal(writes.length,0);
+    choose();
+    assert.deepEqual(await save(),{...modelOnly,mmd_animation:'old.vmd'});
+});
+
+test('late page_config bridge lookup keeps the newly selected character', async () => {
+    let finish;
+    const ctx = {window:{},rememberModelManagerCharacterNameFallback(){},
+        RequestHelper:{fetchJson:()=>new Promise(resolve=>{finish=resolve;})}};
+    vm.runInNewContext(bridge.slice(bridge.indexOf('async function resolveModelManagerCharacterName('),
+        bridge.indexOf('async function notifyMainPageModelReload(')),ctx);
+    const pending = ctx.resolveModelManagerCharacterName();
+    ctx.window._modelManagerCharacterName = 'B';
+    finish({success:true,lanlan_name:'A'});
+    assert.equal(await pending,'B');
+    assert.equal(ctx.window._modelManagerCharacterName,'B');
+});
+
+test('out-of-order page_config responses cannot roll back the current MMD edit owner', async t => {
+    const {ctx} = mmdMotionFixture(t);
+    let finish;
+    const loading = startUnnamedMmdPage(ctx, () => new Promise(resolve=>{finish=resolve;}));
+    ctx.RequestHelper.fetchJson = async url => {
+        assert.equal(url,'/api/config/page_config');
+        return {success:true,lanlan_name:'B'};
+    };
+    assert.equal(await ctx.getCharacterName(),'B');
+    const owner = ctx.captureMmdEditOwner();
+    finish({success:true,lanlan_name:'A'});
+    await loading;
+    assert.equal(ctx.window._modelManagerCharacterName,'B');
+    assert.equal(ctx.captureMmdEditOwner(),owner);
+});
+
+for (const generation of ['characterRevision','userModelSelectionGeneration']) {
+    test('page_config ignores an old ' + generation + ' even with unchanged URL', async t => {
+        const {ctx} = mmdMotionFixture(t);
+        let finish;
+        const loading = startUnnamedMmdPage(ctx, () => new Promise(resolve=>{finish=resolve;}));
+        ctx[generation]++;
+        finish({success:true,lanlan_name:'A'});
+        await loading;
+        assert.equal(ctx.window._modelManagerCharacterName,'');
+    });
+}
 
 test('late page_config does not replace a newly selected MMD character', async t => {
     const {ctx} = mmdMotionFixture(t);

@@ -1545,7 +1545,7 @@ function installModelSaveHandler(context) {
     const resolveRole = bridge.indexOf('async function resolveModelManagerCharacterName(');
     const snapshot = bridge.indexOf('function _getSelectedIdleAnimationsGlobal(');
     const check = bridge.indexOf('function isModelManagerSaveContextCurrent(');
-    const getRole = source.indexOf('async function getCharacterName(');
+    const getRole = source.indexOf('let characterRevision = 0;');
     const binding = source.indexOf('async function saveModelToCharacter(');
     const handler = source.indexOf('let savingInProgress = false;');
     const exit = source.indexOf('async function prepareModelManagerExit(');
